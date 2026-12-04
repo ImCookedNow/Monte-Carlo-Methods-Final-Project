@@ -1,0 +1,33 @@
+# 评测的模型清单。键名是真值表里 model 列的取值。
+#
+# n_params：参数量，单位十亿，作为成本代理。run 子命令会向 Hugging Face 查询精确值，
+#           查不到时才用这里的标称值。
+# gpu_memory_budget_gb：vLLM 为这个模型预留的显存总量（GB），大致是 bf16 权重
+#           （2 × 参数量）再加几 GB 给 KV 缓存。run 子命令按整卡显存换算成占比，
+#           上限 0.9。需要手动指定时用 --model-arg gpu_memory_utilization=...。
+#
+# 目标模型是 qwen2.5-14b：bf16 权重约 30GB，需要 32GB 以上的显存。
+# 0.5B–7B 在 24GB 的显卡上都能跑；24GB 上跑不了 14B 的 bf16。
+# 选用基座模型和 5-shot，这样准确率可以和公开报告对照；想换成 Instruct 版改 repo 即可。
+
+models:
+  qwen2.5-0.5b:
+    repo: Qwen/Qwen2.5-0.5B
+    n_params: 0.5
+    gpu_memory_budget_gb: 4
+  qwen2.5-1.5b:
+    repo: Qwen/Qwen2.5-1.5B
+    n_params: 1.5
+    gpu_memory_budget_gb: 6
+  qwen2.5-3b:
+    repo: Qwen/Qwen2.5-3B
+    n_params: 3.1
+    gpu_memory_budget_gb: 10
+  qwen2.5-7b:
+    repo: Qwen/Qwen2.5-7B
+    n_params: 7.6
+    gpu_memory_budget_gb: 21
+  qwen2.5-14b:
+    repo: Qwen/Qwen2.5-14B
+    n_params: 14.8
+    gpu_memory_budget_gb: 34

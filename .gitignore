@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# 数据、缓存和实验产出：体积大且可重新生成，不入库
+data/**
+!data/**/
+!data/**/.gitkeep
+# 示例真值表很小，随代码发给组员，用来对齐字段
+!data/raw/smoke_truth_table.parquet
+results/**
+!results/**/
+!results/**/.gitkeep
+cache/
+
+# 课程文档：素材、规划和组员材料直接发文件，不进代码仓库
+final project.md
+一些idea.md
+最终项目规划.md
+组员材料-理论基础与任务.md
+组员材料-理论基础与任务.pdf

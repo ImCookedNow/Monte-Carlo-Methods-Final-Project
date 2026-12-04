@@ -1,0 +1,10 @@
+# 评测栈：在 Linux + A100 服务器上装到一个单独的环境里（Python 3.11–3.14，推荐 3.12）。
+# vllm 只有 Linux 版本，所以这台笔记本上装不了；本地测试用的是 requirements-eval-local.txt。
+#
+# 2026-12-02 的版本情况：lm_eval 最新稳定版 0.4.13，它的 vllm extra 要求 vllm>=0.18；
+# vllm 最新稳定版 0.34.0，要求 transformers<5.23。pip 会自动解出兼容的组合。
+lm_eval[vllm,hf]>=0.4.13
+pyyaml
+pandas
+pyarrow
+numpy

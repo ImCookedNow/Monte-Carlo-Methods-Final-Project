@@ -1,0 +1,9 @@
+# 本地测试用的评测栈：CPU 版 torch + transformers + lm-eval 的 hf 后端。
+# 只用于在笔记本上用 0.5B 级小模型验证数据管线；正式评测在 A100 上用 requirements-eval.txt。
+# transformers<5.23 与服务器上 vllm 的约束保持一致。
+lm_eval[hf]>=0.4.13
+transformers<5.23
+pyyaml
+pandas
+pyarrow
+numpy

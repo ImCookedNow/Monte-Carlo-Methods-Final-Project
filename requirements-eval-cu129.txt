@@ -1,0 +1,22 @@
+# 评测栈，用于驱动低于 R580 的 NVIDIA 显卡（例如 A100 + 驱动 550）。
+# vLLM 从 0.33 起只发布 CUDA 13.0 构建，需要 R580 以上的驱动；0.32.0 是最后一个 CUDA 12.9 构建。
+# lm_eval 0.4.13 要求 vllm>=0.18，与 0.32.0 兼容。
+#
+# 安装时需要两个额外的索引：
+#   pip install -r requirements-eval-cu129.txt \
+#     --extra-index-url https://wheels.vllm.ai/0.32.0/cu129 \
+#     --extra-index-url https://download.pytorch.org/whl/cu129 \
+#     -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 驱动在 R580 以上的机器直接用 requirements-eval.txt。
+vllm==0.32.0+cu129
+torch==2.13.0+cu129
+# 必须显式指定：否则 pip 会选 PyPI 上版本号更大的 torchcodec 1.0.0，那是 CUDA 13 的构建，
+# 和 cu129 的 torch 不兼容，导入 vLLM 时报 "Could not load this library"。
+torchcodec==0.16.0+cu129
+lm_eval[vllm,hf]==0.4.13
+pyyaml
+pandas
+pyarrow
+numpy
+tqdm

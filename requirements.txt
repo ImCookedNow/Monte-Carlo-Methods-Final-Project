@@ -1,0 +1,7 @@
+# 模拟与分析所需的直接依赖，不钉版本；精确版本见 requirements-lock.txt
+numpy
+pandas
+scipy
+matplotlib
+pyarrow
+tqdm
