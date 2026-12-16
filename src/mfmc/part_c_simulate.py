@@ -155,6 +155,7 @@ def run_e5(data, args, cost_ratios, source) -> tuple[pd.DataFrame, list[pd.DataF
     for spec, pred in data["predictors"].items():
         g = pred["g"]
         aux = [cost_ratios[m] for m in pred["models"]]
+        pstats = oracle.predictor_stats(y, g)
         for eps in args.epsilons:
             q = imp.importance_probabilities(g, eps)
             for budget in args.budgets:
@@ -165,7 +166,7 @@ def run_e5(data, args, cost_ratios, source) -> tuple[pd.DataFrame, list[pd.DataF
                         "experiment": "E5", "method": "residual_is", "data_source": source, "config_id": cid,
                         "predictor": spec, "accounting": acc, "budget": budget, "cost_ratio": sum(aux),
                         "epsilon": eps, **{k: v for k, v in asdict(plan).items() if k not in ("budget", "accounting")},
-                        "truth": truth, "reps": 0,
+                        "truth": truth, "n_bank": N, **pstats, "reps": 0,
                     }
                     if not plan.feasible:
                         rows.append(row)
@@ -221,7 +222,7 @@ def run_e1d(data, args, cost_ratios, source) -> tuple[pd.DataFrame, list[pd.Data
                         "experiment": "E1d", "method": "antithetic_mc", "data_source": source, "config_id": cid,
                         "predictor": spec, "accounting": acc, "budget": budget, "cost_ratio": sum(aux), "a": a,
                         **{k: v for k, v in asdict(plan).items() if k not in ("budget", "accounting")},
-                        "truth": truth, "reps": 0, **stats,
+                        "truth": truth, "n_bank": N, "reps": 0, **stats,
                     }
                     if not plan.feasible:
                         rows.append(row)

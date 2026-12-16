@@ -9,7 +9,8 @@ Branch `v1`. Only new files; nothing in `collect.py` / `config.py` was changed.
 | `src/mfmc/part_c_budget.py` | Strict vs amortized budgets. Cost ratios from `configs/models.yaml` (e.g. 0.5/14.8). Infeasible budgets come back with a reason |
 | `src/mfmc/part_c_oracle.py` | Theory values that use the full truth (exact IS variance, AMC finite-n and asymptotic variance, SRS variances). Only for checking, never used by estimators |
 | `src/mfmc/part_c_simulate.py` | Runs the E5 and E1d grids and writes tidy CSVs to `results/metrics/` |
-| `tests/test_part_c_*.py` | Unit tests from plan section 10.4 |
+| `src/mfmc/part_c_figures.py` | Draws F5.1, F5.2, F1.2 and writes table T5.1 from the summary CSVs, plus plain-language notes |
+| `tests/test_part_c_*.py` | Unit tests from plan section 10.4, plus figure/table smoke tests |
 
 ## Get it and run it
 
@@ -52,4 +53,32 @@ One row per configuration. Key columns: `feasible`, `reason`, `n`, `actual_cost`
 - Estimates are not clipped to [0, 1]; CIs are plain normal intervals.
 - AMC needs an even bank (MMLU test has 14042). An odd bank raises an error rather than using wrong weights.
 - Batch means use n // b draws per batch and rescale to the full n; the leftover draws only count in the mean.
-- Figures (F5.1, F5.2, T5.1, F1.2) and the B-calibrated predictor / pilot split are not done yet.
+- The B-calibrated predictor / pilot split is not done yet.
+
+## Figures and table (F5.1, F5.2, T5.1, F1.2)
+
+```bash
+# Now, synthetic data (every figure is stamped "SYNTHETIC DATA"):
+python -m src.mfmc.part_c_figures --synthetic --simulate --reps 500
+
+# Later, real truth table (same command without --synthetic):
+python -m src.mfmc.part_c_figures --simulate --reps 10000
+
+# Redraw from existing CSVs only (fast, no simulation):
+python -m src.mfmc.part_c_figures --synthetic
+```
+
+`--simulate` runs `part_c_simulate` first and passes on any of its options (`--reps`, `--predictors`,
+`--budgets`, ...). CPU only: 500 reps take about 15 s, 10000 reps about 5 min.
+
+| Output | What it shows |
+|---|---|
+| `results/figures/part_c_<source>_F5_1.png/.pdf` | Variance reduction of residual IS vs plain random sampling (same number of 14B calls) against epsilon. One colour per predictor; dots = simulated (±2 MC s.e.), dashed = exact theory. Rows strict/amortized, columns budgets (`--f51-budgets`, default 400 3200). Infeasible panels say so. |
+| `results/figures/part_c_<source>_F5_2.png/.pdf` | RMSE vs budget (log-log) for residual IS at epsilon 0.1, 0.5, 1 (`--f52-epsilons`), against SRS without replacement (exact) and two-fidelity MFMC with the same cheap model (theory curve, oracle correlation). Rows predictors, columns strict/amortized. x on the axis = IS infeasible at that budget. |
+| `results/metrics/part_c_<source>_T5_1.csv/.md` | Coverage, mean ESS, ESS/n, n and RMSE for every predictor x accounting x budget x epsilon; infeasible rows kept. |
+| `results/figures/part_c_<source>_F1_2.png/.pdf` | Left: variance reduction of the antithetic chain vs switch probability a (dots simulated, line = proposal's large-n formula, diamonds = exact finite-n). Right: 95% CI coverage of naive vs batch-means variance. Default amortized, B=800 (`--f12-budget`, `--f12-accounting`). |
+| `results/metrics/part_c_<source>_figure_notes.md` | Auto-written plain-language summary of the numbers in the figures. |
+
+The MFMC curve in F5.2 is a theory reference, not A's simulation. When A has MFMC/SRS results, save them as a CSV
+with columns `method, accounting, budget, rmse` (optional `predictor`) and add `--baselines-csv path.csv`
+to overlay them.
