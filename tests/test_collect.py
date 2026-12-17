@@ -127,15 +127,28 @@ def test_build_merges_runs_and_rejects_duplicates(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    ("budget", "total", "expected"),
+    ("budget", "total", "used", "expected"),
     [
-        (34, 40, "0.85"),  # 14B 在 40GB 的卡上
-        (4, 40, "0.10"),  # 0.5B 在 40GB 的卡上
-        (21, 24, "0.88"),  # 7B 在 24GB 的卡上
-        (34, 24, "0.90"),  # 14B 在 24GB 的卡上放不下，取上限，让 vLLM 去报显存不足
-        (None, 40, None),
-        (4, None, None),
+        (34, 40, None, "0.85"),  # 14B 在 40GB 的卡上
+        (4, 40, None, "0.10"),  # 0.5B 在 40GB 的卡上
+        (21, 24, None, "0.88"),  # 7B 在 24GB 的卡上
+        (34, 24, None, "0.90"),  # 14B 在 24GB 的卡上放不下，取上限，让 vLLM 去报显存不足
+        (None, 40, None, None),
+        (4, None, None, None),
+        (34, 40, 7.1, "0.80"),  # 共用的卡：别的进程占了 7.1GB，只按剩余的算
+        (34, 40, 0.5, "0.85"),  # 基本没人占时和原来一样
+        (4, 40, 30.0, "0.10"),  # 剩余显存不影响小模型
     ],
 )
-def test_vllm_memory_utilization(budget, total, expected):
-    assert collect.vllm_memory_utilization(budget, total) == expected
+def test_vllm_memory_utilization(budget, total, used, expected):
+    assert collect.vllm_memory_utilization(budget, total, used) == expected
+
+
+def test_gpu_stats_gib_parses_csv(monkeypatch):
+    """nvidia-smi 的 CSV 输出是 "40960, 6863"：逗号不能跟着数字进 float()。"""
+
+    class Fake:
+        stdout = "40960, 6863\n"
+
+    monkeypatch.setattr(collect.subprocess, "run", lambda *a, **k: Fake())
+    assert collect.gpu_stats_gib() == (40.0, 6863 / 1024)

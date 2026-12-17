@@ -66,30 +66,37 @@ def parse_model_args(items: list[str]) -> dict:
     return out
 
 
-def gpu_total_gib() -> float | None:
-    """整卡显存（GiB）。没有 nvidia-smi 时返回 None。"""
+def gpu_stats_gib() -> tuple[float, float] | None:
+    """整卡显存和已被占用的显存（GiB）。没有 nvidia-smi 时返回 None。"""
     try:
         out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=20,
             check=True,
-        ).stdout.split()
-        return float(out[0]) / 1024 if out else None
+        ).stdout.replace(",", " ").split()
+        return float(out[0]) / 1024, float(out[1]) / 1024 if len(out) > 1 else 0.0
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
 
-def vllm_memory_utilization(budget_gb: float | None, total_gib: float | None) -> str | None:
+def vllm_memory_utilization(
+    budget_gb: float | None, total_gib: float | None, used_gib: float | None = None, buffer_gib: float = 1.0
+) -> str | None:
     """把"这个模型需要多少 GB 显存"换算成 vLLM 的占整卡比例，上限 0.9。
 
     vLLM 默认预留整卡的 90%，在共用的 GPU 上会挤到别人，小模型也用不着这么多。
-    信息不足时返回 None，交给 vLLM 的默认值。
+    给了 used_gib（其它进程已占的显存）时，上限再收紧到"剩余显存减一个安全
+    余量"，否则启动时可能因为差几十 MB 被别的进程顶死。信息不足时返回
+    None，交给 vLLM 的默认值。
     """
     if not budget_gb or not total_gib:
         return None
-    return f"{min(0.9, budget_gb / total_gib):.2f}"
+    caps = [0.9, budget_gb / total_gib]
+    if used_gib is not None:
+        caps.append(max(0.0, total_gib - used_gib - buffer_gib) / total_gib)
+    return f"{min(caps):.2f}"
 
 
 def cmd_run(args: argparse.Namespace) -> None:
@@ -108,7 +115,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         **parse_model_args(args.model_arg),
     }
     if args.backend == "vllm" and "gpu_memory_utilization" not in model_args:
-        utilization = vllm_memory_utilization(spec.get("gpu_memory_budget_gb"), gpu_total_gib())
+        stats = gpu_stats_gib()
+        utilization = vllm_memory_utilization(
+            spec.get("gpu_memory_budget_gb"),
+            stats[0] if stats else None,
+            stats[1] if stats else None,
+        )
         if utilization:
             model_args["gpu_memory_utilization"] = utilization
     cmd = [

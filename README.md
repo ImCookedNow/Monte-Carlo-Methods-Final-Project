@@ -25,6 +25,8 @@ python -m pytest
 
 `requirements.txt` 列的是直接依赖，不钉版本；`requirements-lock.txt` 是精确版本。更新锁文件的方法：在激活的环境里运行 `python -m pip freeze > installed.txt`，再运行锁文件头部写的那条命令。
 
+实验代码的用法见 `python -m src.mfmc.simulate --help`（E1a/E1b/E2 三个子命令，按规划 6.5–6.6 的协议记录和落盘）。真值表就绪之前，用 `python -m src.mfmc.simulate demo` 在合成总体上把全链路跑通。
+
 ## 评测环境（Linux + NVIDIA 显卡）
 
 三人各有至少 24GB 显存的机器，各自跑一遍下面的脚本即可。它只在跑 E0 时需要。
@@ -85,7 +87,7 @@ python -m src.mfmc.collect build data/raw/qwen2.5-*                            #
 - 把 `data/truth_table.parquet` 发给组员之后，评测栈就不再需要了。
 - 第一次运行要下载模型和数据集。`datasets` 会为 MMLU 的 57 个学科各发一次元数据请求，hf-mirror 可能返回 429（限流），开头会慢上几分钟。缓存建好之后加 `--offline`，完全不访问网络。
 - 快速冒烟可以只跑一个学科：`--task mmlu_abstract_algebra --limit 8`。
-- vLLM 默认预留整卡 90% 的显存。`configs/models.yaml` 里给每个模型写的是需要的显存量（`gpu_memory_budget_gb`），`run` 按整卡大小换算成占比，上限 0.9；需要手动指定时用 `--model-arg gpu_memory_utilization=...`。
+- vLLM 默认预留整卡 90% 的显存。`configs/models.yaml` 里给每个模型写的是需要的显存量（`gpu_memory_budget_gb`），`run` 按整卡大小换算成占比，上限 0.9；在共用的卡上还会先扣除其它进程已占的显存（留 1GB 余量）。需要手动指定时用 `--model-arg gpu_memory_utilization=...`。
 
 ## 目录结构
 
@@ -97,7 +99,11 @@ python -m src.mfmc.collect build data/raw/qwen2.5-*                            #
 ├── scripts/setup_eval_env.sh  在 Linux 显卡机器上搭评测环境
 ├── src/mfmc/            代码包，用 python -m src.mfmc.<模块> 运行
 │   ├── config.py        路径、随机种子、缓存与镜像设置；脚本都先导入它
-│   └── collect.py       数据管线：run 和 build 两个子命令
+│   ├── collect.py       数据管线：run 和 build 两个子命令
+│   ├── population.py    真值表 → 总体数组；合成总体；MMLU 57 学科 → 四大类
+│   ├── samplers.py      SRS / 嵌套 MFMC / 分层抽样，比例 / Neyman / oracle 分配
+│   ├── estimators.py    各估计量及其方差估计
+│   └── simulate.py      重复重抽样与公共指标；demo / e1a / e1b / e2 子命令
 ├── tests/               环境自检与单元测试
 ├── env/conda/           笔记本环境的激活、停用脚本
 └── cache/               模型权重等缓存（运行时自动创建，不入库）
