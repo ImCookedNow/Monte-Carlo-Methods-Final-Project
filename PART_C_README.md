@@ -82,3 +82,16 @@ python -m src.mfmc.part_c_figures --synthetic
 The MFMC curve in F5.2 is a theory reference, not A's simulation. When A has MFMC/SRS results, save them as a CSV
 with columns `method, accounting, budget, rmse` (optional `predictor`) and add `--baselines-csv path.csv`
 to overlay them.
+
+## Walkthrough notebook
+
+`notebooks/part_c_walkthrough.ipynb` explains Part C step by step with plain-language notes: load the truth
+table, check the helper, one plain random sample, one residual IS run, one Markov-chain run, 5000 repeats,
+epsilon and switch-probability sweeps, budgets, RMSE vs budget, and (optional) the full figures pipeline.
+Until 14B results exist it uses `qwen2.5-1.5b` as a stand-in target and `qwen2.5-0.5b` as the helper; if
+`data/truth_table.parquet` is missing it falls back to synthetic data and says so. Runs in about 15 s on CPU.
+
+```bash
+pip install jupyterlab ipykernel     # once, inside the project env
+jupyter lab notebooks/part_c_walkthrough.ipynb
+```
