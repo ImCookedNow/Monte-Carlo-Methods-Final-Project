@@ -282,3 +282,21 @@ def test_demo_cli(tmp_path, monkeypatch, capsys):
     assert "合成总体" in out and "vrr" in out
     assert (tmp_path / "demo_records.parquet").exists()
     assert (tmp_path / "demo_metrics.csv").exists()
+
+
+def test_cli_table_option(tmp_path, monkeypatch, capsys):
+    """--table：正式真值表就绪前，B/C 用示例表开发（组员材料 6.4）。"""
+    rows = []
+    for sub, n in (("abstract_algebra", 20), ("philosophy", 20)):
+        for i in range(n):
+            rows.append({
+                "question_id": f"{sub}/{i}", "subject": sub, "doc_id": i, "model": "H",
+                "correct": (i % 3 == 0), "pred": 0, "answer": 0, "p_correct": 0.5,
+            })
+    path = tmp_path / "mini.parquet"
+    pd.DataFrame(rows).to_parquet(path, index=False)
+    monkeypatch.setattr(simulate, "METRICS_DIR", tmp_path)
+    simulate.main(["e1a", "--table", str(path), "--target", "H",
+                  "--budgets", "10", "--repeats", "20", "--seed", "1"])
+    assert (tmp_path / "e1a_metrics.csv").exists()
+    assert "bias" in capsys.readouterr().out

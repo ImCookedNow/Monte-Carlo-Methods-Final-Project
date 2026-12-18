@@ -13,6 +13,10 @@
 真值表就绪前先用合成总体冒烟：
 
     python -m src.mfmc.simulate demo
+
+或用示例真值表跑正式子命令（字段和正式表一致，只有 0.5B 一个模型）：
+
+    python -m src.mfmc.simulate e1a --table data/raw/smoke_truth_table.parquet --target qwen2.5-0.5b --budgets 100
 """
 
 from __future__ import annotations
@@ -244,7 +248,7 @@ def _parse_budgets(text: str) -> tuple[int, ...]:
 
 
 def _load_and_run_srs(args) -> tuple[Population, pd.DataFrame]:
-    pop = load_population()
+    pop = load_population(args.table) if args.table else load_population()
     srs = run_srs(pop, args.target, budgets=args.budgets, R=args.repeats, seed=args.seed)
     return pop, srs
 
@@ -304,6 +308,9 @@ def main(argv: list[str] | None = None) -> None:
 
     def common(p):
         p.add_argument("--target", default="qwen2.5-14b", help="目标模型，真值表里的 model 名")
+        p.add_argument("--table", default=None,
+                       help="真值表路径；默认 data/truth_table.parquet。正式真值表就绪前"
+                            "可用 data/raw/smoke_truth_table.parquet 开发（组员材料 6.4）")
         p.add_argument("--budgets", type=_parse_budgets, default=BUDGETS,
                        help="逗号分隔的预算列表（B/c_H）")
         p.add_argument("--repeats", type=int, default=10_000, help="每个设置的重复次数 R")
