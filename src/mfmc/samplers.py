@@ -82,12 +82,21 @@ def allocate_neyman(N_h: np.ndarray, S_h: np.ndarray, n: int) -> np.ndarray:
 
 
 def allocate_mfmc(B: float, c_H: float, c_L: float, rho: float, N: int) -> tuple[int, int]:
-    """预算 B 下 MFMC 的 oracle 分配（规划 3.3c）。
+    """预算 B 下 MFMC 的 oracle 分配（规划 3.3c 的两个公式）。
 
-    n = ⌊B/c_H · √(1−ρ²)/τ⌋，m 用剩余预算装满：⌊(B − c_H·n)/c_L⌋；
-    m 超过题库时封顶 N，余下预算回头加给 n。
-    不可行（n < 1 或 m < n）时返回 (0, 0)，由调用方记"不可行"。
-    ρ=0 时校正项无用，返回 (⌊B/c_H⌋, 0)，即退化为 SRS。
+        n* = (B/c_H)·√(1−ρ²)/τ,  m* = (B/c_H)·(|ρ|/τ)·√(c_H/c_L),  τ = √(1−ρ²)+|ρ|√r
+
+    返回取整后的 (n, m)，满足 n ≤ m、c_H·n + c_L·m ≤ B。
+
+    两个容易混淆的阈值：
+    - 嵌套设计可行 ⟺ m* ≥ n* ⟺ ρ² > r/(1+r)。不满足时约束 s_n ⊂ s_m 下无解，
+      返回 (0, 0) 表示不可行。
+    - MFMC 优于全高保真 ⟺ τ < 1 ⟺ ρ² > 4r/(1+r)²（规划 3.3d）。
+    两者之间（r/(1+r) < ρ² ≤ 4r/(1+r)²）嵌套设计可行但 VRR < 1：这正是 E2
+    要模拟出来的"τ ≥ 1 一侧 VRR 小于 1"，所以本函数只按前一个阈值判不可行，
+    不按 τ——不要在这里替实验者决定值不值得。
+
+    m* 超过题库时封顶 N，余下预算回头加给 n。ρ=0 时校正项无用，返回 (⌊B/c_H⌋, 0)。
     """
     a = abs(float(rho))
     if a < 1e-12:
@@ -95,11 +104,12 @@ def allocate_mfmc(B: float, c_H: float, c_L: float, rho: float, N: int) -> tuple
     if a >= 1 - 1e-12:
         return 0, 0  # |ρ|=1 时公式奇异；正解是差分估计量（m=N），不在这里做
     tau = np.sqrt(1 - a**2) + a * np.sqrt(c_L / c_H)
-    n = int((B / c_H) * np.sqrt(1 - a**2) / tau)
-    m = int((B - c_H * n) / c_L)
+    n_star = (B / c_H) * np.sqrt(1 - a**2) / tau
+    m_star = (B / c_H) * (a / tau) * np.sqrt(c_H / c_L)
+    n, m = int(n_star), int(m_star)
+    if n < 1 or m < n:  # 嵌套设计不可行，或预算太小取整后不可行
+        return 0, 0
     if m >= N:
         m = N
         n = int((B - c_L * m) / c_H)
-    if n < 1 or m < n:
-        return 0, 0
     return n, m

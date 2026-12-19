@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from . import estimators, samplers
+from .collect import load_models
 from .config import DEFAULT_SEED, METRICS_DIR, ensure_dirs
 from .population import Population, load_population, make_synthetic
 
@@ -288,16 +289,36 @@ def cmd_e1b(args) -> None:
     _write(records, metrics, "e1b" if args.by == "subject" else "e1c")
 
 
+def true_cost_ratio(aux: str, target: str) -> float:
+    """真实成本比 r = 参数量之比（规划 6.3 的成本代理）。"""
+    models = load_models()
+    return models[aux]["n_params"] / models[target]["n_params"]
+
+
 def cmd_e2(args) -> None:
+    """E2：对每个辅助模型扫 r（扫描值 ∪ 真实成本比），各写一份文件，再合并出总表。"""
     pop, srs = _load_and_run_srs(args)
-    parts = [srs]
-    for r in args.r:
-        parts.append(run_mfmc(pop, args.target, args.aux, r=r, budgets=args.budgets,
-                              R=args.repeats, seed=args.seed))
-    records = pd.concat(parts, ignore_index=True)
-    metrics = summarize(records, pop, args.target, srs_records=srs)
-    print("\n" + metrics.to_string(index=False))
-    _write(records, metrics, "e2")
+    all_metrics = []
+    for aux in args.aux:
+        r_list = list(args.r)
+        if args.add_true_cost:
+            r_true = true_cost_ratio(aux, args.target)
+            if not any(abs(x - r_true) < 1e-9 for x in r_list):
+                r_list.append(round(r_true, 6))
+        parts = [srs]
+        for r in r_list:
+            parts.append(run_mfmc(pop, args.target, aux, r=r, budgets=args.budgets,
+                                  R=args.repeats, seed=args.seed))
+        records = pd.concat(parts, ignore_index=True)
+        metrics = summarize(records, pop, args.target, srs_records=srs)
+        all_metrics.append(metrics)
+        print(f"\n===== aux = {aux} =====")
+        print(metrics[metrics["method"] == "mfmc"].to_string(index=False))
+        _write(records, metrics, f"e2_{aux}")
+    combined = pd.concat(all_metrics, ignore_index=True)
+    combined = combined.drop_duplicates(subset=["method", "config", "budget"], keep="first")
+    combined.to_csv(METRICS_DIR / "e2_metrics.csv", index=False)
+    print(f"\n总表：{METRICS_DIR / 'e2_metrics.csv'}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -338,9 +359,14 @@ def main(argv: list[str] | None = None) -> None:
 
     e2 = sub.add_parser("e2", help="MFMC 的成本—相关性权衡")
     common(e2)
-    e2.add_argument("--aux", required=True, help="辅助模型，真值表里的 model 名")
+    e2.add_argument("--aux", required=True, nargs="+",
+                    help="辅助模型（可给多个），真值表里的 model 名")
     e2.add_argument("--r", type=lambda t: tuple(float(x) for x in t.split(",")),
                     default=(0.5, 0.25, 0.1, 0.05, 0.02, 0.01), help="逗号分隔的成本比列表")
+    e2.add_argument("--add-true-cost", dest="add_true_cost", action="store_true", default=True,
+                    help="把每个辅助模型的真实成本比并入扫描列表（默认开）")
+    e2.add_argument("--no-true-cost", dest="add_true_cost", action="store_false",
+                    help="只跑给定的 r")
     e2.set_defaults(func=cmd_e2)
 
     args = parser.parse_args(argv)

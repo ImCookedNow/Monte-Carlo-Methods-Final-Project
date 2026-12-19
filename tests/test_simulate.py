@@ -56,7 +56,7 @@ def test_allocate_neyman():
 
 
 def test_allocate_mfmc():
-    # τ<1 的组合必须给出满足约束的可行解（规划 3.3c–d）
+    # 只要给出分配，就必须满足嵌套约束和预算约束
     for r in (0.01, 0.05, 0.1, 0.25, 0.5):
         for rho in (0.4, 0.6, 0.8, 0.9, 0.95):
             n, m = samplers.allocate_mfmc(1000, 1.0, r, rho, 14_000)
@@ -66,10 +66,60 @@ def test_allocate_mfmc():
     # m 超过题库时封顶 N，余下预算给 n（规划 3.3c）
     n, m = samplers.allocate_mfmc(3200, 1.0, 0.05, 0.9, 10_000)
     assert m == 10_000 and 1 <= n <= 3200 - 0.05 * 10_000 and n + 0.05 * m <= 3200 + 1e-9
-    # m*/n* < 1（不可行）
+    # 嵌套设计不可行（ρ² < r/(1+r)）
     assert samplers.allocate_mfmc(1000, 1.0, 0.5, 0.3, 14_000) == (0, 0)
     # ρ=0 退化为 SRS
     assert samplers.allocate_mfmc(1000, 1.0, 0.05, 0.0, 14_000) == (1000, 0)
+
+
+def test_allocate_mfmc_two_thresholds():
+    """嵌套可行与 MFMC 占优是两个不同的阈值，不要混为一谈。
+
+    嵌套设计可行  ⟺ m* ≥ n* ⟺ ρ² > r/(1+r)
+    MFMC 占优     ⟺ τ < 1   ⟺ ρ² > 4r/(1+r)²（规划 3.3d）
+    因为 r/(1+r) < 4r/(1+r)² 恒成立（r<1），中间存在"可行但不划算"的带。
+    allocate_mfmc 只按前一个判不可行：不划算的点照样要模拟出来。
+    """
+    for rho in (0.3, 0.55, 0.8):
+        for r in (0.01, 0.05, 0.2, 0.5):
+            tau = np.sqrt(1 - rho**2) + rho * np.sqrt(r)
+            nested_ok = rho**2 > r / (1 + r)
+            worthwhile = tau < 1
+            n, m = samplers.allocate_mfmc(2000, 1.0, r, rho, 14_000)
+            assert (n > 0) == nested_ok, (rho, r, n)
+            if nested_ok and not worthwhile:  # 带内：可行但 VRR 应小于 1
+                assert n >= 1 and m >= n
+    # 一个明确的带内点：ρ=0.3、r=0.05
+    n, m = samplers.allocate_mfmc(2000, 1.0, 0.05, 0.3, 14_000)
+    assert n > 0 and m > n
+    assert np.sqrt(1 - 0.3**2) + 0.3 * np.sqrt(0.05) > 1
+
+
+def test_allocate_mfmc_matches_formula():
+    """嵌套可行时返回值就是规划 3.3c 的两个公式取整，而不是别的量。"""
+    rho, r, B = 0.55, 0.02, 1600
+    tau = np.sqrt(1 - rho**2) + rho * np.sqrt(r)
+    n, m = samplers.allocate_mfmc(B, 1.0, r, rho, 14_042)
+    assert n == int(B * np.sqrt(1 - rho**2) / tau)
+    assert m == int(B * rho / tau * np.sqrt(1 / r))
+
+
+def test_allocate_mfmc_true_cost_ratios():
+    """真实数据（E0 的 ρ 与真实成本比）落在两个阈值的什么位置：
+
+    0.5B/1.5B/3B 嵌套可行但 τ≥1（VRR 应小于 1，要模拟）；
+    7B 的 ρ²=0.30 < r/(1+r)=0.34，嵌套设计本身不可行。
+    """
+    e0 = {"qwen2.5-0.5b": (0.209, 0.0338), "qwen2.5-1.5b": (0.373, 0.1014),
+          "qwen2.5-3b": (0.459, 0.2095), "qwen2.5-7b": (0.550, 0.5135)}
+    for aux, (rho, r) in e0.items():
+        n, m = samplers.allocate_mfmc(1600, 1.0, r, rho, 14_042)
+        tau = np.sqrt(1 - rho**2) + rho * np.sqrt(r)
+        assert tau > 1, aux  # 没有一个值得用
+        if aux == "qwen2.5-7b":
+            assert (n, m) == (0, 0)
+        else:
+            assert 0 < n <= m and n + r * m <= 1600 + 1e-9, aux
 
 
 # ---------- 估计量：小总体上枚举全部样本 ----------
@@ -300,3 +350,37 @@ def test_cli_table_option(tmp_path, monkeypatch, capsys):
                   "--budgets", "10", "--repeats", "20", "--seed", "1"])
     assert (tmp_path / "e1a_metrics.csv").exists()
     assert "bias" in capsys.readouterr().out
+
+
+def test_e2_cli_one_file_per_aux(tmp_path, monkeypatch, capsys):
+    """E2 的 CLI：每个辅助模型各写一份文件，再合并出 e2_metrics.csv（不互相覆盖），
+    并把真实成本比并入扫描列表。"""
+    rows = []
+    for model, p in (("H", 0.9), ("A", 0.6), ("B", 0.6)):
+        for i in range(200):
+            rows.append({
+                "question_id": f"s/{i}", "subject": "s", "doc_id": i, "model": model,
+                "correct": int((i * 7 + ord(model[0])) % 4 != 0), "pred": 0, "answer": 0,
+                "p_correct": p,
+            })
+    path = tmp_path / "mini.parquet"
+    pd.DataFrame(rows).to_parquet(path, index=False)
+    monkeypatch.setattr(simulate, "METRICS_DIR", tmp_path)
+    monkeypatch.setattr(simulate, "load_models", lambda: {
+        "H": {"n_params": 14.8}, "A": {"n_params": 3.1}, "B": {"n_params": 0.5},
+    })
+    simulate.main(["e2", "--table", str(path), "--target", "H", "--aux", "A", "B",
+                  "--r", "0.05", "--budgets", "60", "--repeats", "20", "--seed", "1"])
+    for name in ("e2_A_metrics.csv", "e2_B_metrics.csv", "e2_metrics.csv"):
+        assert (tmp_path / name).exists(), name
+    total = pd.read_csv(tmp_path / "e2_metrics.csv")
+    a = pd.read_csv(tmp_path / "e2_A_metrics.csv")
+    b = pd.read_csv(tmp_path / "e2_B_metrics.csv")
+    # 总表包含两个模型各自的行；SRS 行只保留一份
+    assert set(total["config"]) == set(a["config"]) | set(b["config"])
+    assert (total["method"] == "srs").sum() == 1
+    # 真实成本比并入了扫描列表（小总体上 ρ 很低，某些档会因取整后 m<n 被判不可行，
+    # 所以这里只检查跑出来的档都来自 {0.05, 3.1/14.8}）
+    a_r = a[a["method"] == "mfmc"]["config"].str.extract(r"r=([0-9.]+)")[0].astype(float)
+    assert len(a_r) >= 1
+    assert all(np.isclose(x, 0.05) or np.isclose(x, 3.1 / 14.8) for x in a_r.unique())
