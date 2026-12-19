@@ -176,8 +176,9 @@ def run_mfmc(
             n, m = int(B // C_H), 0  # 预算全给目标模型，就是 SRS（E2c 的 φ=0 点）
         else:
             n, m = int((1 - phi) * B / C_H), int(phi * B / c_L)
-            if m > N:
+            if m > N:  # 辅助模型把题库跑满了，省下的预算回流给目标模型
                 m = N
+                n = int((B - c_L * m) / C_H)
             if n < 1 or m < n:
                 print(f"E2c：B={B}、φ={phi} 不可行（m<n），跳过")
                 continue
@@ -289,6 +290,23 @@ def cmd_e1b(args) -> None:
     _write(records, metrics, "e1b" if args.by == "subject" else "e1c")
 
 
+def cmd_e1c(args) -> None:
+    """E1c：按 g 分箱分层，K × 分配方式一次跑完，写一份合并的 e1c_metrics.csv。
+
+    各组合共用同一条 SRS 基线；config 形如 g=qwen2.5-7b-prop-K8。
+    """
+    pop, srs = _load_and_run_srs(args)
+    parts = [srs]
+    for K in args.K:
+        for alloc in args.alloc:
+            parts.append(run_stratified(pop, args.target, "g", alloc=alloc, budgets=args.budgets,
+                                        R=args.repeats, seed=args.seed, g_model=args.g_model, K=K))
+    records = pd.concat(parts, ignore_index=True)
+    metrics = summarize(records, pop, args.target, srs_records=srs)
+    print("\n" + metrics[metrics["method"] == "stratified"].to_string(index=False))
+    _write(records, metrics, "e1c")
+
+
 def true_cost_ratio(aux: str, target: str) -> float:
     """真实成本比 r = 参数量之比（规划 6.3 的成本代理）。"""
     models = load_models()
@@ -319,6 +337,52 @@ def cmd_e2(args) -> None:
     combined = combined.drop_duplicates(subset=["method", "config", "budget"], keep="first")
     combined.to_csv(METRICS_DIR / "e2_metrics.csv", index=False)
     print(f"\n总表：{METRICS_DIR / 'e2_metrics.csv'}")
+
+
+PHI_GRID = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)  # 规划 E2c
+BETA_FACTORS = (0.0, 0.5, 0.8, 1.0, 1.2, 1.5)  # 规划 E2c：β* 的倍数
+
+
+def cmd_e2c(args) -> None:
+    """E2c：固定一组（辅助模型，r，预算），扫预算份额 φ 和 β 的倍数（规划 E2c）。
+
+    φ = c_L·m/B 是强制的可行分配（不要求是 oracle 分配），所以 τ≥1 的区域
+    也能模拟：这时每个 φ>0 的点 VRR 都小于 1，是"另一侧"的如实呈现。
+    另外单独跑 β=1（不加权的朴素差分），规划要求与倍数网格并列报告。
+    """
+    pop, srs = _load_and_run_srs(args)
+    parts = [srs]
+    for phi in args.phi:
+        df = run_mfmc(pop, args.target, args.aux, r=args.r, phi=phi, budgets=args.budgets,
+                      R=args.repeats, seed=args.seed)
+        if len(df):
+            parts.append(df)
+    metrics_phi = summarize(pd.concat(parts, ignore_index=True), pop, args.target, srs_records=srs)
+    metrics_phi.to_csv(METRICS_DIR / "e2c_phi_metrics.csv", index=False)
+
+    parts = [srs]
+    for factor in args.beta:
+        df = run_mfmc(pop, args.target, args.aux, r=args.r, beta_factor=factor, budgets=args.budgets,
+                      R=args.repeats, seed=args.seed)
+        if len(df):
+            parts.append(df)
+    # 规划 E2c 另要求 β=1：不加权的朴素差分估计量，不是 β* 的 1 倍。
+    # 用 (1/β*) 作为倍数实现，config 里照实记成 beta_abs=1。
+    beta_star = pop.beta_star(args.target, args.aux)
+    df = run_mfmc(pop, args.target, args.aux, r=args.r, beta_factor=1.0 / beta_star,
+                  budgets=args.budgets, R=args.repeats, seed=args.seed)
+    if len(df):
+        df["config"] = df["config"].str.replace(r"beta=[0-9.]+$", "beta_abs=1.0", regex=True)
+        parts.append(df)
+    metrics_beta = summarize(pd.concat(parts, ignore_index=True), pop, args.target, srs_records=srs)
+    metrics_beta.to_csv(METRICS_DIR / "e2c_beta_metrics.csv", index=False)
+
+    pd.set_option("display.width", 200)
+    print("\n===== 预算份额 φ =====")
+    print(metrics_phi[metrics_phi["budget"] == args.budgets[0]].to_string(index=False))
+    print("\n===== β 的倍数 =====")
+    print(metrics_beta[metrics_beta["budget"] == args.budgets[0]].to_string(index=False))
+    print(f"\n已写出 {METRICS_DIR / 'e2c_phi_metrics.csv'} 与 e2c_beta_metrics.csv")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -368,6 +432,22 @@ def main(argv: list[str] | None = None) -> None:
     e2.add_argument("--no-true-cost", dest="add_true_cost", action="store_false",
                     help="只跑给定的 r")
     e2.set_defaults(func=cmd_e2)
+
+    e2c = sub.add_parser("e2c", help="E2c：预算份额 φ 与 β 倍数的敏感性（F2.3）")
+    common(e2c)
+    e2c.add_argument("--aux", required=True)
+    e2c.add_argument("--r", type=float, required=True)
+    e2c.add_argument("--phi", type=lambda t: tuple(float(x) for x in t.split(",")), default=PHI_GRID)
+    e2c.add_argument("--beta", type=lambda t: tuple(float(x) for x in t.split(",")), default=BETA_FACTORS)
+    e2c.set_defaults(func=cmd_e2c)
+
+    e1c = sub.add_parser("e1c", help="E1c：按 g 分箱分层，K×分配方式一次跑完")
+    common(e1c)
+    e1c.add_argument("--g-model", dest="g_model", default="qwen2.5-7b",
+                     help="用哪个模型的 p_correct 做 g（默认相关性最高的 7B）")
+    e1c.add_argument("--K", type=lambda t: tuple(int(x) for x in t.split(",")), default=(2, 4, 8))
+    e1c.add_argument("--alloc", nargs="+", choices=["prop", "neyman"], default=["prop", "neyman"])
+    e1c.set_defaults(func=cmd_e1c)
 
     args = parser.parse_args(argv)
     args.func(args)

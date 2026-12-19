@@ -153,6 +153,109 @@ def cmd_f2(args: argparse.Namespace) -> None:
     print(f"已写出 {plot_f2_2(metrics, srs, args.f2_2_aux or best_aux, FIGURES_DIR / 'f2_2.png')}")
 
 
+def plot_f2_3(phi_metrics: pd.DataFrame, beta_metrics: pd.DataFrame, aux: str, r: float,
+              rho: float, beta_star: float, S_H2: float, S_L2: float, N: int, budget: int,
+              out: Path) -> Path:
+    """F2.3：方差随预算份额 φ 的变化（左）、随 β 的变化（右）。规划 E2c。
+
+    左栏叠加解析曲线：固定 φ 下的方差 S_H²((1−ρ²)/n + ρ²/m − 1/N)；
+    右栏叠加规划 3.3a 的抛物线 Var_min + S_L²(1/n − 1/m)(β − β*)²。
+    """
+    setup_matplotlib()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.2), layout="constrained")
+
+    d = phi_metrics[(phi_metrics["budget"] == budget) & (phi_metrics["method"] == "mfmc")].copy()
+    d["phi"] = d["config"].str.extract(r"phi=([0-9.]+)")[0].astype(float)
+    d = d.sort_values("phi")
+    ax1.plot(d["phi"], d["var_emp"], "o", color="C0", label="模拟")
+    phi_grid = np.linspace(0.0, 0.6, 200)
+    var_grid = []
+    for phi in phi_grid:
+        n, m = int((1 - phi) * budget), int(phi * budget / r)
+        m_eff = min(m, N)
+        n_eff = n if m <= N else int(budget - r * m_eff)
+        var_grid.append(S_H2 * ((1 - rho**2) / n_eff + rho**2 / m_eff - 1 / N) if m > 0 else np.nan)
+    ax1.plot(phi_grid, var_grid, "--", color="C0", lw=1.2, label="解析")
+    phi_star = rho * np.sqrt(r) / (np.sqrt(1 - rho**2) + rho * np.sqrt(r))
+    ax1.axvline(phi_star, color="C0", ls=":", label=r"oracle 份额 $\phi^*$")
+    ax1.set_xlabel(r"辅助模型的预算份额 $\phi = c_L m / B$")
+    ax1.set_ylabel(r"$\operatorname{Var}(\hat\theta)$")
+    ax1.set_title(r"随预算份额 $\phi$ 的变化", fontsize=10)
+    ax1.grid(alpha=0.3)
+    ax1.legend(fontsize=8)
+
+    b = beta_metrics[(beta_metrics["budget"] == budget) & (beta_metrics["method"] == "mfmc")].copy()
+    b = b[~b["config"].str.contains("beta_abs")]
+    b["factor"] = b["config"].str.extract(r"beta=([0-9.]+)")[0].astype(float)
+    b = b.sort_values("factor")
+    ax2.plot(b["factor"], b["var_emp"], "o", color="C3", label="模拟（β* 的倍数）")
+    abs1 = beta_metrics[(beta_metrics["budget"] == budget) & beta_metrics["config"].str.contains("beta_abs")]
+    ax2.plot(1.0 / beta_star, abs1["var_emp"], "s", color="C3", ms=7, label="β = 1（朴素差分）")
+    f_grid = np.linspace(0.0, 2.1, 200)
+    n0, m0 = int(b["n"].iloc[0]), int(b["m"].iloc[0])
+    # 规划 3.3a 的抛物线，减去无放回修正 S_H²/N（3.3b）
+    var_min = S_H2 * ((1 - rho**2) / n0 + rho**2 / m0 - 1 / N)
+    ax2.plot(f_grid, var_min + S_L2 * (1 / n0 - 1 / m0) * ((f_grid - 1) * beta_star) ** 2,
+             "--", color="C3", lw=1.2, label="解析抛物线")
+    ax2.set_ylim(0.7 * var_min, float(b["var_emp"].max()) * 1.08)
+    ax1.set_ylim(0.6 * d["var_emp"].min(), 1.25 * d["var_emp"].max())  # φ→0 处曲线发散，截掉
+    ax2.set_xlabel(r"$\beta / \beta^*$")
+    ax2.set_title(rf"随 $\beta$ 的变化（$\beta^*$={beta_star:.3f}）", fontsize=10)
+    ax2.grid(alpha=0.3)
+    ax2.legend(fontsize=8)
+
+    fig.suptitle(f"F2.3  分配与系数的敏感性（{aux}，r={r:g}，B={budget}）")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    return out
+
+
+def plot_e1c(e1c_metrics: pd.DataFrame, e1b_metrics: pd.DataFrame, out: Path) -> Path:
+    """E1 的汇总图：VRR 随预算的变化，按学科分层对照按 g 分箱分层（各 K）。"""
+    setup_matplotlib()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.2), layout="constrained", sharey=True)
+    subj = e1b_metrics[(e1b_metrics["config"] == "subject-prop") & (e1b_metrics["budget"] >= 200)]
+    for ax, alloc, color in ((ax1, "prop", "C0"), (ax2, "neyman", "C3")):
+        ax.axhline(1.0, color="black", lw=1, label="SRS")
+        ax.plot(subj["budget"], subj["vrr"], "s--", color="gray", label="按学科分层")
+        d = e1c_metrics[e1c_metrics["config"].str.contains(f"-{alloc}-")]
+        for i, K in enumerate((2, 4, 8)):
+            g = d[d["config"].str.contains(f"K{K}-")].sort_values("budget")
+            ax.plot(g["budget"], g["vrr"], "o-", color=f"C{i + 1}", label=f"按 g 分 {K} 箱")
+        ax.set_xscale("log")
+        ax.set_xlabel(r"预算 $B/c_H$")
+        ax.set_title({"prop": "比例分配", "neyman": "Neyman 分配"}[alloc], fontsize=10)
+        ax.grid(alpha=0.3, which="both")
+        # 左栏下方空、右栏上方空：图例各放在不遮曲线的位置
+        ax.legend(fontsize=8, loc="lower right" if alloc == "prop" else "upper left",
+                  bbox_to_anchor=(1.0, 0.0) if alloc == "prop" else (0.0, 1.0))
+    ax1.set_ylabel("VRR")
+    fig.suptitle("E1  分层抽样的方差缩减比（g = 7B 的 p_correct）")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    return out
+
+
+def cmd_e2c(args: argparse.Namespace) -> None:
+    pop = load_population(args.table) if args.table else load_population()
+    ensure_dirs()
+    rho, beta_star = pop.rho(args.target, args.aux), pop.beta_star(args.target, args.aux)
+    out = plot_f2_3(pd.read_csv(METRICS_DIR / "e2c_phi_metrics.csv"),
+                    pd.read_csv(METRICS_DIR / "e2c_beta_metrics.csv"),
+                    args.aux, args.r, rho, beta_star, pop.s2(args.target), pop.s2(args.aux), pop.N,
+                    args.budget, FIGURES_DIR / "f2_3.png")
+    print(f"已写出 {out}")
+
+
+def cmd_e1c(args: argparse.Namespace) -> None:
+    ensure_dirs()
+    out = plot_e1c(pd.read_csv(METRICS_DIR / "e1c_metrics.csv"),
+                   pd.read_csv(METRICS_DIR / "e1b_metrics.csv"), FIGURES_DIR / "e1_strata.png")
+    print(f"已写出 {out}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -172,6 +275,17 @@ def main(argv: list[str] | None = None) -> None:
     f2.add_argument("--f2-2-aux", dest="f2_2_aux", default=None,
                     help="F2.2 画哪个辅助模型；默认取相关性最高的")
     f2.set_defaults(func=cmd_f2)
+
+    f23 = sub.add_parser("f2_3", help="E2c 的 F2.3：预算份额与 β 的敏感性")
+    f23.add_argument("--target", default="qwen2.5-14b")
+    f23.add_argument("--table", default=None)
+    f23.add_argument("--aux", default="qwen2.5-7b")
+    f23.add_argument("--r", type=float, default=0.05)
+    f23.add_argument("--budget", type=int, default=1600)
+    f23.set_defaults(func=cmd_e2c)
+
+    e1 = sub.add_parser("e1", help="E1 的汇总图：按学科对照按 g 分箱")
+    e1.set_defaults(func=cmd_e1c)
 
     args = parser.parse_args(argv)
     args.func(args)
