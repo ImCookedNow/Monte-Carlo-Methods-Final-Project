@@ -1,0 +1,5 @@
+aux,metric,r,rho_binary,tau_binary,feasible,r_star
+qwen2.5-0.5b,参数量,0.0338,0.2092,1.0163,False,0.0112
+qwen2.5-1.5b,参数量,0.1014,0.3727,1.0466,False,0.0374
+qwen2.5-3b,参数量,0.2095,0.4588,1.0985,False,0.059
+qwen2.5-7b,参数量,0.5135,0.5498,1.2293,False,0.0897
