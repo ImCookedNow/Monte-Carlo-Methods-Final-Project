@@ -18,6 +18,7 @@ results/**
 # 指标 CSV 和图表是交付物，E7 汇总和报告都靠它们；records parquet 较大
 # 且可由（代码 + 种子 + 真值表）精确复现，不入库
 !results/metrics/*.csv
+!results/metrics/e7_recommendation.txt
 !results/figures/*
 cache/
 

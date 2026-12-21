@@ -67,10 +67,13 @@ def theta_hat_amc(y: np.ndarray, idx: np.ndarray) -> float:
     return float(y[idx].mean())
 
 
-def var_batch_means(y: np.ndarray, idx: np.ndarray, n_batches: int = 10) -> float:
+def var_batch_means(y: np.ndarray, idx: np.ndarray, n_batches: int = 20) -> float:
     """batch means 方差估计（规划 6.5：AMC 必须用考虑自相关的方法）。
 
     链长 n 分成 n_batches 批，每批均值算样本方差，σ̂² = 批间方差 / n_batches。
+    批数 20（自由度 19）是在"批要大到批间近似独立"与"自由度不能太小"之间的
+    折中；即便如此用 1.96 的正态分位数仍会有 1–3% 的欠覆盖（E1d 的实测发现，
+    报告里如实呈现）。
     """
     n = len(idx)
     b = n // n_batches
@@ -101,10 +104,11 @@ def run_amc(
 ) -> pd.DataFrame:
     strata = pop.strata("g", g_model=g_model, K=2)
     y, N = pop.y(target), pop.N
-    var_theory = theoretical_variance(y, strata, a)
     rows = []
     for b_i, B in enumerate(budgets):
         n = int(B // C_H)
+        # σ²_AMC 是"和"的方差；均值要除以 n
+        var_theory = theoretical_variance(y, strata, a) / n
         rng = np.random.default_rng([seed, 60, b_i, int(round(a * 100)), _stable_hash(g_model)])
         for rep in range(R):
             idx = amc_sample(rng, strata, a, n)
@@ -133,30 +137,29 @@ def cmd_e1d(args) -> None:
     records.to_parquet(METRICS_DIR / "e1d_records.parquet", index=False)
     pd.set_option("display.width", 240)
     print("\n" + metrics[metrics["method"] == "amc"].to_string(index=False))
-    plot_f1_2(metrics, FIGURES_DIR / "f1_2.png")
+    plot_f1_2(metrics, pop, args.target, args.g_model, FIGURES_DIR / "f1_2.png")
     print(f"\n已写出 {METRICS_DIR / 'e1d_metrics.csv'}、F1.2")
 
 
-def plot_f1_2(metrics: pd.DataFrame, out) -> None:
+def plot_f1_2(metrics: pd.DataFrame, pop: Population, target: str, g_model: str, out) -> None:
     """F1.2：AMC 的 VRR 随 a 的变化（模拟点、解析曲线），两种方差估计的覆盖率。"""
     setup_matplotlib()
     budget = 800
     d = metrics[metrics["method"] == "amc"]
     g = d[d["budget"] == budget].copy()
     g["a"] = g["config"].str.extract(r"a=([0-9.]+)")[0].astype(float)
-    # 解析 VRR：SRS 的解析方差 / σ²_AMC(a)（两者的 var_theory 都是 oracle 值）
-    srs_var_theory = metrics[(metrics["method"] == "srs") & (metrics["budget"] == budget)]["var_theory"].iloc[0]
+    y, N = pop.y(target), pop.N
+    n = int(budget // C_H)
+    srs_var = float(pop.s2(target) * (1 / n - 1 / N))  # 解析的 SRS 方差（含 fpc）
     a_grid = np.linspace(0.02, 0.95, 200)
-    amc_rows = g[g["config"].str.contains("var=batch")]
-    sigma2 = dict(zip(amc_rows["a"], amc_rows["var_theory"]))  # 各 a 点的 oracle σ²_AMC
+    sigma2 = np.array([theoretical_variance(y, pop.strata("g", g_model=g_model, K=2), a) / n
+                       for a in a_grid])
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.3), layout="constrained")
-    for vname, color, style, ms in (("batch", "C0", "-", 6), ("naive", "C3", "--", 6)):
+    for vname, color, style in (("batch", "C0", "-"), ("naive", "C3", "--")):
         sub = g[g["config"].str.contains(f"var={vname}")].sort_values("a")
-        ax1.plot(sub["a"], sub["vrr"], style, marker="o", color=color, ms=ms,
+        ax1.plot(sub["a"], sub["vrr"], style, marker="o", color=color, ms=6,
                  label={"batch": "batch means", "naive": r"朴素 $s^2/n$"}[vname])
-    # 解析曲线在采样的 a 点之间用 oracle σ² 连线（模拟点应落在它上面）
-    ax1.plot(sorted(sigma2), srs_var_theory / np.array([sigma2[k] for k in sorted(sigma2)]),
-             ":", color="C7", lw=1.5, label="解析")
+    ax1.plot(a_grid, srs_var / sigma2, ":", color="C7", lw=1.5, label="解析")
     ax1.axhline(1.0, color="black", lw=1, label="SRS")
     ax1.set_xlabel(r"链参数 $a$（$a\to0$ 等于分层，$a=1/2$ 等于 SRS，$a\to1$ 发散）")
     ax1.set_ylabel(f"VRR（B={budget}）")

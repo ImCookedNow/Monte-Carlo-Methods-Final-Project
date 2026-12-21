@@ -224,6 +224,8 @@ def summarize(
         var_theory = float(g["var_theory"].iloc[0])
         vrr = float(var_srs.loc[budget] / var_emp) if var_srs is not None else np.nan
         b_srs = C_H / (var_emp / S_H2 + 1.0 / N)
+        # 退回 SRS 之类没有自己解析方差的行：var_ratio 记 NaN 而不是除零
+        var_ratio = var_emp / var_theory if var_theory and var_theory > 0 else np.nan
         out.append({
             "method": method, "config": config, "budget": budget, "repeats": len(g),
             "n": int(g["n"].iloc[0]), "m": int(g["m"].iloc[0]), "cost": float(g["cost"].iloc[0]),
@@ -231,7 +233,7 @@ def summarize(
             "rmse": float(np.sqrt((err**2).mean())),
             "coverage": float(((g["ci_low"] <= theta) & (theta <= g["ci_high"])).mean()),
             "ci_width": float((g["ci_high"] - g["ci_low"]).mean()),
-            "var_ratio": var_emp / var_theory, "vrr": vrr, "cost_saving": b_srs / budget,
+            "var_ratio": var_ratio, "vrr": vrr, "cost_saving": b_srs / budget,
         })
     return pd.DataFrame(out, columns=METRIC_COLUMNS)
 

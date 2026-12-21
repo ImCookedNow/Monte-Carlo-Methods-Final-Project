@@ -122,7 +122,8 @@ def run_two_stage(
                 idx = pool[rng.choice(len(pool), size=n, replace=False)]
                 th = float(y[idx].mean())
                 v = float(y[idx].var(ddof=1) * (1 / n - 1 / N))
-                row = _record("two_stage", f"npilot={n_pilot}", B, rep, th, v, n, 0, 0.0, v)
+                # 退回后的方法就是 SRS，没有自己的"理论方差"，记 NaN
+                row = _record("two_stage", f"npilot={n_pilot}", B, rep, th, v, n, 0, 0.0, np.nan)
                 row["fallback"], row["choice"] = 1, "srs"
                 row["cost"] = remaining
                 rows.append(row)
@@ -226,23 +227,27 @@ def plot_f4(metrics: pd.DataFrame, records: pd.DataFrame, fig_dir) -> None:
     plt.close(fig)
 
     # F4.3：预测方差对实际方差。每个设置一个点：x 是 R 次重复里 pilot 给出的
-    # 预测方差的平均值（records 的 var_theory），y 是这 R 次估计的实际方差。
+    # 预测方差的平均值（records 的 var_theory；退回 SRS 的行没有预测方差，
+    # 自动被 mean 跳过），y 是这 R 次估计的实际方差。按（池，r）分面。
     rec = records[records["method"] == "two_stage"].copy()
     rec["n_pilot"] = rec["config"].str.extract(r"npilot=(\d+)")[0].astype(int)
     rec["pool"] = rec["config"].str.split(",").str[1]
-    agg = rec.groupby(["pool", "n_pilot", "budget"]).agg(
+    rec["r"] = rec["config"].str.split(",").str[2]
+    agg = rec.groupby(["pool", "r", "n_pilot", "budget"]).agg(
         pred=("var_theory", "mean"), actual=("theta_hat", "var")
-    ).reset_index()
+    ).dropna(subset=["pred"]).reset_index()
     fig, ax = plt.subplots(figsize=(5.5, 4.6), layout="constrained")
-    for pool, g in agg.groupby("pool"):
-        ax.scatter(g["pred"], g["actual"], s=16, color=colors[pool], label=pool)
-    lim = [agg[["pred", "actual"]].min().min() * 0.8, agg[["pred", "actual"]].max().max() * 1.2]
+    for (pool, r), g in agg.groupby(["pool", "r"]):
+        ax.scatter(g["pred"], g["actual"], s=16, color=colors[pool],
+                   label=f"{pool}，{r}" if r == "r=0.05" else None,
+                   alpha=0.25 if r != "r=0.05" else 1.0)
+    lim = [agg["pred"].min() * 0.8, agg[["pred", "actual"]].max().max() * 1.2]
     ax.plot(lim, lim, "k--", lw=1, label="y = x")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("预测方差（pilot 的 plug-in，R 次平均）")
     ax.set_ylabel("实际方差")
-    ax.set_title("F4.3  预测方差对实际方差", fontsize=10)
+    ax.set_title("F4.3  预测方差对实际方差（深色：r=0.05）", fontsize=10)
     ax.legend(fontsize=8)
     fig.savefig(fig_dir / "f4_3.png", dpi=200)
     plt.close(fig)
