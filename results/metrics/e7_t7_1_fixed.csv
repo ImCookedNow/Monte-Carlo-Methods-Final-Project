@@ -1,0 +1,10 @@
+cost rule,method,gain,typical error (points),note
+Paid,Random sampling,1.0,1.37840762537627,
+Paid,Balanced by subject,1.0856496064412673,1.32291557547088,
+Paid,Two-stage with 7B,0.9303057986971848,1.42912505333146,
+Free 7B,Markov chain (a = 0.75 switching),1.1193019034978688,1.30289258452987,
+Free 7B,"Difference estimator, calibrated",1.6656668603776354,1.06802845785373,Best case
+Free 7B,Importance sampling,1.922017478495384,0.9942554955989,
+Free 7B,"Difficulty groups, small trial",2.070715742533803,0.9584082014655154,New
+Free 7B,"Difficulty groups, 7B decides",2.2049549748422264,0.9287758220384483,New
+Free 7B,"Difficulty groups, ideal split",2.508766162557749,0.87028587912443,Best case
